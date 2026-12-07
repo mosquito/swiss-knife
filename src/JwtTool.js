@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { UndoableInput } from './UndoableFields';
+import { UndoableInput, UndoableSelect } from './UndoableFields';
 import TextareaWithLineNumbers from './TextareaWithLineNumbers';
 import CodeEditor from './CodeEditor';
 import { decodeJWT, signJWT, verifyJWT, generateKeysAsync, isPrivateKey, extractPublicFromPrivateAsync } from './utils';
@@ -29,7 +29,15 @@ const formatUnixTime = (unix) => {
 
 const DEFAULT_HEADER = { alg: 'HS256', typ: 'JWT' };
 const DEFAULT_PAYLOAD = { sub: '1234567890', name: 'John Doe', iat: 1516239022 };
-const ALGORITHMS = ['HS256','HS384','HS512','RS256','RS384','RS512'];
+const ALGORITHM_GROUPS = [
+  { label: 'HMAC', algs: ['HS256', 'HS384', 'HS512'] },
+  { label: 'RSA PKCS#1 v1.5', algs: ['RS256', 'RS384', 'RS512'] },
+  { label: 'RSA-PSS', algs: ['PS256', 'PS384', 'PS512'] },
+  { label: 'ECDSA', algs: ['ES256', 'ES384', 'ES512', 'ES256K'] },
+  { label: 'EdDSA', algs: ['Ed25519', 'Ed448', 'EdDSA'] },
+  { label: 'Unsigned', algs: ['none'] },
+];
+const ALGORITHMS = ALGORITHM_GROUPS.flatMap((group) => group.algs);
 
 const JwtTool = () => {
   const [token, setToken] = useState('');
@@ -54,9 +62,10 @@ const JwtTool = () => {
   const isUpdatingToken = useRef(false);
   const currentAlg = header.alg || 'HS256';
   const isHmac = currentAlg.startsWith('HS');
-  const isRsa = currentAlg.startsWith('RS');
+  const isNone = currentAlg === 'none';
+  const isAsymmetric = !isHmac && !isNone;
   const isKeyPrivate = isPrivateKey(keyInput);
-  const isEditable = isHmac || (isRsa && isKeyPrivate);
+  const isEditable = isHmac || isNone || (isAsymmetric && isKeyPrivate);
 
   const applyNewKeys = async (alg) => {
     setIsGenerating(true);
@@ -135,13 +144,13 @@ const JwtTool = () => {
 
   useEffect(() => {
     const runExtraction = async () => {
-      if(isRsa && isKeyPrivate){
+      if(isAsymmetric && isKeyPrivate){
         const pub = await extractPublicFromPrivateAsync(keyInput);
         setDerivedPublicKey(pub || '');
       } else { setDerivedPublicKey(''); }
     };
     runExtraction();
-  }, [keyInput, isRsa, isKeyPrivate]);
+  }, [keyInput, isAsymmetric, isKeyPrivate]);
 
   const handleTokenChange = (val) => {
     setToken(val);
@@ -347,7 +356,9 @@ const JwtTool = () => {
             </button>
           </div>
           <TextareaWithLineNumbers className={`flex-1 w-full flex bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg shadow-inner text-gray-600 dark:text-gray-300 break-all focus-within:ring-2 ${isVerified ? 'focus-within:ring-green-500' : 'focus-within:ring-red-500'} focus-within:border-transparent font-mono text-base transition-all min-h-0 overflow-hidden ${tokenUpdating ? `ring-2 ${isVerified ? 'ring-green-500' : 'ring-red-500'} scale-[1.01]` : ''}`} gutterClassName="bg-gray-50 dark:bg-gray-900/50 text-gray-400 border-r border-gray-200 dark:border-gray-700 p-4 min-w-[2.5rem]" textareaClassName="bg-transparent p-4 border-none w-full h-full outline-none break-all" value={token} onChange={(e)=>handleTokenChange(e.target.value)} placeholder="Token will appear here..." spellCheck="false" />
-          <div className={`mt-4 p-3 text-center font-bold rounded shrink-0 ${isVerified ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{isVerified ? 'Signature Verified' : 'Invalid Signature'}</div>
+          {isNone
+            ? <div className="mt-4 p-3 text-center font-bold rounded shrink-0 bg-yellow-100 text-yellow-800">Unsigned Token (alg: none)</div>
+            : <div className={`mt-4 p-3 text-center font-bold rounded shrink-0 ${isVerified ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{isVerified ? 'Signature Verified' : 'Invalid Signature'}</div>}
         </div>
       </div>
       <div className="w-full md:w-1/2 bg-gray-100 dark:bg-gray-900 overflow-y-auto custom-scrollbar min-h-0">
@@ -355,13 +366,20 @@ const JwtTool = () => {
           <h2 className="text-lg font-bold mb-4">Decoded</h2>
           <div className="mb-6">
             <div className="text-xs text-gray-500 font-bold mb-2">ALGORITHM:</div>
-            <div className="flex flex-wrap gap-2 mb-4">
-              {ALGORITHMS.map(alg => (
-                <button key={alg} onClick={() => handleAlgChange(alg)} disabled={isGenerating} className={`px-3 py-1.5 text-xs font-bold rounded transition-colors ${currentAlg === alg ? 'bg-jwtRed text-white' : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'} disabled:opacity-50 disabled:cursor-not-allowed border border-gray-300 dark:border-gray-600`}>
-                  {alg}
-                </button>
+            <UndoableSelect
+              value={ALGORITHMS.includes(currentAlg) ? currentAlg : ''}
+              onChange={(e) => handleAlgChange(e.target.value)}
+              disabled={isGenerating}
+              aria-label="JWT signing algorithm"
+              className="w-full mb-4 px-3 py-1.5 text-sm font-bold rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {!ALGORITHMS.includes(currentAlg) && <option value="" disabled>{`${currentAlg} (unsupported)`}</option>}
+              {ALGORITHM_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.algs.map((alg) => <option key={alg} value={alg}>{alg}</option>)}
+                </optgroup>
               ))}
-            </div>
+            </UndoableSelect>
           </div>
           <div className="mb-6">
             <div className="flex justify-between items-center mb-1">
@@ -480,7 +498,7 @@ const JwtTool = () => {
             )}
           </div>
           <div className="mb-6">
-            <div className="flex justify-between items-end mb-1"><div className="text-xs text-gray-500 font-bold">VERIFY SIGNATURE</div><button disabled={isGenerating} onClick={async()=>{ const k = await applyNewKeys(currentAlg); const t = signJWT(header,payload,k); if(t) setToken(t); }} className="text-xs bg-gray-200 dark:bg-gray-700 px-2 py-1 rounded hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50">Generate New Keys</button></div>
+            <div className="flex justify-between items-end mb-1"><div className="text-xs text-gray-500 font-bold">VERIFY SIGNATURE</div><button disabled={isGenerating || isNone} onClick={async()=>{ const k = await applyNewKeys(currentAlg); const t = signJWT(header,payload,k); if(t) setToken(t); }} className="text-xs bg-gray-200 dark:bg-gray-700 px-2 py-1 rounded hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50">Generate New Keys</button></div>
             <div className="bg-white dark:bg-gray-800 border-l-4 border-jwtBlue rounded shadow-sm p-4 font-mono text-sm break-all">
               <div className="text-jwtBlue mb-4 select-none">{currentAlg} (<br/>base64UrlEncode(header)+'.'+base64UrlEncode(payload),<br/><span className="text-gray-500 dark:text-gray-400">{isHmac ? 'your-256-bit-secret' : 'your-private-or-public-key'}</span><br/>)</div>
               <div className={`flex flex-col ${derivedPublicKey ? 'xl:flex-row' : ''} w-full bg-gray-100 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600 overflow-hidden`}>

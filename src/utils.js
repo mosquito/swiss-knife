@@ -1,5 +1,6 @@
 import KJUR, { KEYUTIL } from 'jsrsasign';
 import baseX from 'base-x';
+import { NOBLE_ALGORITHMS, signNoble, verifyNoble, generateNoblePrivatePem, edwardsPublicPemFromPrivate } from './jwtNoble';
 
 // --- Base Encoding/Decoding ---
 export const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -297,8 +298,33 @@ const formatPEM = (b64, type) => {
   return pem;
 };
 
+// Return the jsrsasign public key object for an RSA or EC key in PEM format.
+// For a private key, the public part is extracted. Throws for other input.
+const publicKeyObject = (pem) => {
+    const key = KEYUTIL.getKey(pem);
+    if (!key.isPrivate) return key;
+    if (key instanceof KJUR.crypto.ECDSA) return KEYUTIL.getKey({ curve: key.curveName, xy: key.pubKeyHex });
+    return KEYUTIL.getKey({ n: key.n.toString(16), e: key.e.toString(16) });
+};
+
+// Return the SPKI PEM public key for an EC private key (P-256, P-384, P-521, secp256k1).
+// Return null for other keys.
+const ecPublicPemFromPrivate = (privateKeyPem) => {
+    try {
+        const key = KEYUTIL.getKey(privateKeyPem);
+        if (!(key instanceof KJUR.crypto.ECDSA) || !key.isPrivate || !key.pubKeyHex) return null;
+        return KEYUTIL.getPEM(publicKeyObject(privateKeyPem)).replace(/\r/g, '').trim();
+    } catch (e) {
+        return null;
+    }
+};
+
 // --- NEW: Async Public Key Extraction (Web Crypto API) ---
 export const extractPublicFromPrivateAsync = async (privateKeyPem) => {
+    const edwardsPublic = edwardsPublicPemFromPrivate(privateKeyPem);
+    if (edwardsPublic) return edwardsPublic;
+    const ecPublic = ecPublicPemFromPrivate(privateKeyPem);
+    if (ecPublic) return ecPublic;
     try {
         // 1. Import the Private Key
         const privKeyBuf = pemToArrayBuffer(privateKeyPem);
@@ -405,10 +431,14 @@ export const decodeJWT = (token) => {
 
 export const verifyJWT = (token, secretOrPublicKey, alg) => {
     try {
+        // A token without a signature is never verified.
+        if (alg === 'none') return false;
+        if (NOBLE_ALGORITHMS.includes(alg)) return verifyNoble(alg, token, secretOrPublicKey);
         if(alg.startsWith('HS')) {
              return KJUR.jws.JWS.verify(token, { utf8: secretOrPublicKey }, [alg]);
         } else {
-             return KJUR.jws.JWS.verify(token, secretOrPublicKey, [alg]);
+             // jsrsasign does not verify with a private key, so use its public part.
+             return KJUR.jws.JWS.verify(token, publicKeyObject(secretOrPublicKey), [alg]);
         }
     } catch (e) {
         return false;
@@ -418,16 +448,19 @@ export const verifyJWT = (token, secretOrPublicKey, alg) => {
 export const signJWT = (header, payload, secretOrKey) => {
   try {
     const alg = header.alg || 'HS256';
-    if (alg.startsWith('RS') && !isPrivateKey(secretOrKey)) return null; 
+    if (NOBLE_ALGORITHMS.includes(alg)) return signNoble(alg, header, payload, secretOrKey);
 
     const sHeader = JSON.stringify(header);
     const sPayload = JSON.stringify(payload);
+    if (alg === 'none') return KJUR.jws.JWS.sign('none', sHeader, sPayload);
+
     let key;
-    
     if (alg.startsWith('HS')) {
         key = { utf8: secretOrKey };
     } else {
-        key = secretOrKey; 
+        // RS* and PS* need a private key.
+        if (!isPrivateKey(secretOrKey)) return null;
+        key = KEYUTIL.getKey(secretOrKey);
     }
 
     return KJUR.jws.JWS.sign(alg, sHeader, sPayload, key);
@@ -436,14 +469,15 @@ export const signJWT = (header, payload, secretOrKey) => {
   }
 };
 
-// --- Async Key Generation (Unchanged) ---
+// --- Async Key Generation ---
 export const generateKeysAsync = async (alg) => {
   if (alg.startsWith('HS')) {
     const randomSecret = Array.from(window.crypto.getRandomValues(new Uint8Array(32)))
         .map(b => b.toString(16).padStart(2, '0')).join('');
     return randomSecret; 
   } 
-  else if (alg.startsWith('RS')) {
+  else if (alg.startsWith('RS') || alg.startsWith('PS')) {
+    // RS* and PS* use the same RSA key; the PKCS8 key is not bound to one padding scheme.
     const keyPair = await window.crypto.subtle.generateKey(
       {
         name: "RSASSA-PKCS1-v1_5",
@@ -457,5 +491,9 @@ export const generateKeysAsync = async (alg) => {
     const privBuf = await window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
     return formatPEM(toBase64(privBuf), "PRIVATE KEY");
   }
+  else if (NOBLE_ALGORITHMS.includes(alg)) {
+    return generateNoblePrivatePem(alg);
+  }
+
   return "";
 };
