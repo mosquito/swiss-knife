@@ -29,7 +29,7 @@ const formatUnixTime = (unix) => {
 
 const DEFAULT_HEADER = { alg: 'HS256', typ: 'JWT' };
 const DEFAULT_PAYLOAD = { sub: '1234567890', name: 'John Doe', iat: 1516239022 };
-const ALGORITHMS = ['HS256','HS384','HS512','RS256','RS384','RS512'];
+const ALGORITHMS = ['HS256','HS384','HS512','RS256','RS384','RS512','EdDSA'];
 
 const JwtTool = () => {
   const [token, setToken] = useState('');
@@ -54,9 +54,9 @@ const JwtTool = () => {
   const isUpdatingToken = useRef(false);
   const currentAlg = header.alg || 'HS256';
   const isHmac = currentAlg.startsWith('HS');
-  const isRsa = currentAlg.startsWith('RS');
+  const isAsymmetric = currentAlg.startsWith('RS') || currentAlg === 'EdDSA';
   const isKeyPrivate = isPrivateKey(keyInput);
-  const isEditable = isHmac || (isRsa && isKeyPrivate);
+  const isEditable = isHmac || (isAsymmetric && isKeyPrivate);
 
   const applyNewKeys = async (alg) => {
     setIsGenerating(true);
@@ -135,13 +135,13 @@ const JwtTool = () => {
 
   useEffect(() => {
     const runExtraction = async () => {
-      if(isRsa && isKeyPrivate){
+      if(isAsymmetric && isKeyPrivate){
         const pub = await extractPublicFromPrivateAsync(keyInput);
         setDerivedPublicKey(pub || '');
       } else { setDerivedPublicKey(''); }
     };
     runExtraction();
-  }, [keyInput, isRsa, isKeyPrivate]);
+  }, [keyInput, isAsymmetric, isKeyPrivate]);
 
   const handleTokenChange = (val) => {
     setToken(val);

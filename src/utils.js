@@ -1,5 +1,6 @@
 import KJUR, { KEYUTIL } from 'jsrsasign';
 import baseX from 'base-x';
+import { signEdDSA, verifyEdDSA, generateEd25519PrivatePem, ed25519PublicPemFromPrivate } from './jwtEddsa';
 
 // --- Base Encoding/Decoding ---
 export const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -299,6 +300,8 @@ const formatPEM = (b64, type) => {
 
 // --- NEW: Async Public Key Extraction (Web Crypto API) ---
 export const extractPublicFromPrivateAsync = async (privateKeyPem) => {
+    const ed25519Public = ed25519PublicPemFromPrivate(privateKeyPem);
+    if (ed25519Public) return ed25519Public;
     try {
         // 1. Import the Private Key
         const privKeyBuf = pemToArrayBuffer(privateKeyPem);
@@ -405,6 +408,7 @@ export const decodeJWT = (token) => {
 
 export const verifyJWT = (token, secretOrPublicKey, alg) => {
     try {
+        if (alg === 'EdDSA') return verifyEdDSA(token, secretOrPublicKey);
         if(alg.startsWith('HS')) {
              return KJUR.jws.JWS.verify(token, { utf8: secretOrPublicKey }, [alg]);
         } else {
@@ -419,6 +423,7 @@ export const signJWT = (header, payload, secretOrKey) => {
   try {
     const alg = header.alg || 'HS256';
     if (alg.startsWith('RS') && !isPrivateKey(secretOrKey)) return null; 
+    if (alg === 'EdDSA') return signEdDSA(header, payload, secretOrKey);
 
     const sHeader = JSON.stringify(header);
     const sPayload = JSON.stringify(payload);
@@ -456,6 +461,9 @@ export const generateKeysAsync = async (alg) => {
     );
     const privBuf = await window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
     return formatPEM(toBase64(privBuf), "PRIVATE KEY");
+  }
+  else if (alg === 'EdDSA') {
+    return generateEd25519PrivatePem();
   }
   return "";
 };

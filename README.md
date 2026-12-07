@@ -34,7 +34,7 @@ A **100% client-side** developer toolkit running entirely in your browser with *
 ## Feature Details
 
 ### JWT Tool
-- Algorithms: HS256, HS384, HS512, RS256, RS384, RS512
+- Algorithms: HS256, HS384, HS512, RS256, RS384, RS512, EdDSA (Ed25519)
 - Auto-generates keys for selected algorithm
 - Extracts public key from RSA private key
 - Time claims picker (iat, exp, nbf) with datetime inputs
